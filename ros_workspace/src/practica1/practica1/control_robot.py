@@ -1,4 +1,5 @@
 from math import cos, pi, sin
+from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -20,7 +21,13 @@ from rclpy.task import Future
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformListener
 
-from suscriptor_articulaciones import SuscriptorArticulaciones
+from suscriptor_articulaciones import (
+    SIN_TRAYECTORIA,
+    SuscriptorArticulaciones,
+    TRAYECTORIA_CIRCULAR,
+    TRAYECTORIA_JOINT,
+    TRAYECTORIA_LINEAL,
+)
 
 # Interfaces de MoveIt
 ACCION_MOVE_GROUP = 'move_action'
@@ -55,22 +62,16 @@ POSICION_JOINT_OBJETIVO = [0.5, -pi / 2, -pi / 2, -pi / 2, pi / 2, 0.0]  # rad
 DESPLAZAMIENTO_LINEAL = 0.1  # m
 RADIO_CIRCULO = 0.02  # m
 
+# Resultados
+RUTA_CSV = Path('resultados') / 'practica1.csv'  # relativa a la carpeta de ejecución
+
 
 class ControlRobot(Node):
     """Nodo que planifica y ejecuta trayectorias del robot con MoveIt."""
 
-    def __init__(self, suscriptor_articulaciones: SuscriptorArticulaciones) -> None:
-        """
-        Inicializa el nodo de control y sus clientes de MoveIt.
-
-        Parameters
-        ----------
-        suscriptor_articulaciones : SuscriptorArticulaciones
-            Nodo que registra el estado de las articulaciones durante los movimientos.
-
-        """
+    def __init__(self) -> None:
+        """Inicializa el nodo de control y sus clientes de MoveIt."""
         super().__init__('control_robot')
-        self.suscriptor_articulaciones = suscriptor_articulaciones
 
         self.articulaciones: list[str] = ARTICULACIONES.copy()
         self.nombre_grupo: str = GRUPO_PLANIFICACION
@@ -255,6 +256,69 @@ class ControlRobot(Node):
 
         return poses
 
+    def _ejecutar_trayectoria_cartesiana(
+        self, poses: list[Pose], paso_maximo: float
+    ) -> bool:
+        """
+        Calcula y ejecuta una trayectoria cartesiana que pasa por las poses dadas.
+
+        Parameters
+        ----------
+        poses : list[Pose]
+            Poses por las que debe pasar el efector final.
+        paso_maximo : float
+            Distancia máxima entre puntos interpolados, en metros.
+
+        Returns
+        -------
+        bool
+            True si la trayectoria se calcula completa y se ejecuta con éxito.
+
+        """
+        solicitud = GetCartesianPath.Request()
+        solicitud.header.frame_id = MARCO_REFERENCIA
+        solicitud.start_state.is_diff = True
+        solicitud.group_name = self.nombre_grupo
+        solicitud.link_name = EFECTOR_FINAL
+        solicitud.max_step = paso_maximo
+        # 0.0 desactiva la comprobación de saltos bruscos entre articulaciones
+        solicitud.jump_threshold = 0.0
+        solicitud.avoid_collisions = True
+        solicitud.waypoints = poses
+
+        self.cliente_calculo_trayectoria.wait_for_service()
+        respuesta = self._esperar(
+            self.cliente_calculo_trayectoria.call_async(solicitud)
+        )
+
+        if respuesta.error_code.val != MoveItErrorCodes.SUCCESS:
+            self.get_logger().error('No se pudo calcular la trayectoria.')
+            return False
+
+        if respuesta.fraction < FRACCION_MINIMA_TRAYECTORIA:
+            self.get_logger().error(f'Trayectoria incompleta: {respuesta.fraction:.1%}')
+            return False
+
+        objetivo = ExecuteTrajectory.Goal()
+        objetivo.trajectory = respuesta.solution
+
+        self.cliente_ejecucion_trayectoria.wait_for_server()
+        manejador = self._esperar(
+            self.cliente_ejecucion_trayectoria.send_goal_async(objetivo)
+        )
+
+        if not manejador.accepted:
+            self.get_logger().error('MoveIt ha rechazado la trayectoria.')
+            return False
+
+        resultado = self._esperar(manejador.get_result_async()).result
+
+        if resultado.error_code.val != MoveItErrorCodes.SUCCESS:
+            self.get_logger().error('La ejecución de la trayectoria ha fallado.')
+            return False
+
+        return True
+
     def mover_circular(self, radio: float) -> bool:
         """
         Calcula y ejecuta una trayectoria circular del efector final.
@@ -270,43 +334,9 @@ class ControlRobot(Node):
             True si la trayectoria se calcula completa y se ejecuta con éxito.
 
         """
-        solicitud = GetCartesianPath.Request()
-        solicitud.header.frame_id = MARCO_REFERENCIA
-        solicitud.start_state.is_diff = True
-        solicitud.group_name = self.nombre_grupo
-        solicitud.link_name = EFECTOR_FINAL
-        solicitud.max_step = PASO_MAXIMO_CIRCULAR
-        solicitud.avoid_collisions = True
-        solicitud.waypoints = self._generar_circulo(radio)
-
-        self.cliente_calculo_trayectoria.wait_for_service()
-        respuesta = self._esperar(
-            self.cliente_calculo_trayectoria.call_async(solicitud)
+        return self._ejecutar_trayectoria_cartesiana(
+            self._generar_circulo(radio), PASO_MAXIMO_CIRCULAR
         )
-
-        if (
-            respuesta.error_code.val != MoveItErrorCodes.SUCCESS
-            or respuesta.fraction < FRACCION_MINIMA_TRAYECTORIA
-        ):
-            self.get_logger().error(
-                f'No se pudo completar el círculo: {respuesta.fraction:.1%}'
-            )
-            return False
-
-        objetivo = ExecuteTrajectory.Goal()
-        objetivo.trajectory = respuesta.solution
-
-        self.cliente_ejecucion_trayectoria.wait_for_server()
-        manejador = self._esperar(
-            self.cliente_ejecucion_trayectoria.send_goal_async(objetivo)
-        )
-
-        if not manejador.accepted:
-            self.get_logger().error('MoveIt ha rechazado el círculo.')
-            return False
-
-        resultado = self._esperar(manejador.get_result_async()).result
-        return resultado.error_code.val == MoveItErrorCodes.SUCCESS
 
     def mover_lineal(self, desplazamiento_x: float) -> bool:
         """
@@ -331,60 +361,16 @@ class ControlRobot(Node):
         pose_final.position.z = pose_inicial.position.z
         pose_final.orientation = pose_inicial.orientation
 
-        solicitud = GetCartesianPath.Request()
-        solicitud.header.frame_id = MARCO_REFERENCIA
-        solicitud.group_name = self.nombre_grupo
-        solicitud.link_name = EFECTOR_FINAL
-        solicitud.max_step = PASO_MAXIMO_LINEAL
-        # 0.0 desactiva la comprobación de saltos bruscos entre articulaciones
-        solicitud.jump_threshold = 0.0
-        solicitud.avoid_collisions = True
-
-        solicitud.waypoints = [pose_final]
-
-        futuro = self.cliente_calculo_trayectoria.call_async(solicitud)
-        respuesta = self._esperar(futuro)
-
-        if respuesta.error_code.val != MoveItErrorCodes.SUCCESS:
-            self.get_logger().error('No se pudo calcular la trayectoria lineal.')
-            return False
-
-        if respuesta.fraction < FRACCION_MINIMA_TRAYECTORIA:
-            self.get_logger().error(
-                f'Trayectoria incompleta: {respuesta.fraction:.1%}'
-            )
-            return False
-
-        self.get_logger().info('Trayectoria lineal calculada correctamente.')
-
-        objetivo = ExecuteTrajectory.Goal()
-        objetivo.trajectory = respuesta.solution
-
-        manejador = self._esperar(
-            self.cliente_ejecucion_trayectoria.send_goal_async(objetivo)
+        return self._ejecutar_trayectoria_cartesiana(
+            [pose_final], PASO_MAXIMO_LINEAL
         )
-
-        if not manejador.accepted:
-            self.get_logger().error('MoveIt ha rechazado la trayectoria.')
-            return False
-
-        resultado = self._esperar(
-            manejador.get_result_async()
-        )
-
-        if resultado.result.error_code.val != MoveItErrorCodes.SUCCESS:
-            self.get_logger().error('La ejecución de la trayectoria ha fallado.')
-            return False
-
-        self.get_logger().info('Trayectoria lineal ejecutada correctamente.')
-        return True
 
 
 def main() -> None:
     """Función principal del nodo ControlRobot."""
     rclpy.init()
     suscriptor = SuscriptorArticulaciones()
-    control = ControlRobot(suscriptor)
+    control = ControlRobot()
 
     ejecutor = MultiThreadedExecutor()
     ejecutor.add_node(suscriptor)
@@ -394,63 +380,30 @@ def main() -> None:
     hilo.start()
 
     try:
-        control.get_logger().info('Esperando a que se reciban datos de las articulaciones...')
+        control.get_logger().info('Esperando al servidor de MoveIt...')
         control.cliente_move_group.wait_for_server()
         control.get_logger().info('Conexión con el servidor de MoveIt establecida.')
 
-        suscriptor.trayectoria_actual = 'joint'
-
-        # Movimiento Joint
+        suscriptor.iniciar_trayectoria(TRAYECTORIA_JOINT)
         resultado_joint = control.mover_articulaciones(POSICION_JOINT_OBJETIVO)
-        print(f'Resultado del movimiento a articulaciones: {resultado_joint}')
+        control.get_logger().info(f'Movimiento joint completado: {resultado_joint}')
 
-        suscriptor.trayectoria_actual = 'lineal'
-
-        # Movimiento lineal
+        suscriptor.iniciar_trayectoria(TRAYECTORIA_LINEAL)
         resultado_lineal = control.mover_lineal(DESPLAZAMIENTO_LINEAL)
+        control.get_logger().info(f'Movimiento lineal completado: {resultado_lineal}')
 
-        print(f'Resultado del movimiento lineal: {resultado_lineal}')
-
-        suscriptor.trayectoria_actual = 'circular'
-
-        # Movimiento circular
+        suscriptor.iniciar_trayectoria(TRAYECTORIA_CIRCULAR)
         resultado_circular = control.mover_circular(RADIO_CIRCULO)
-        print(f'Resultado del movimiento circular: {resultado_circular}')
+        control.get_logger().info(f'Movimiento circular completado: {resultado_circular}')
 
-        suscriptor.trayectoria_actual = 'sin_trayectoria'
-
+        # Margen para que las últimas muestras del círculo se etiqueten como circulares
         time.sleep(ESPERA_ULTIMAS_MUESTRAS)
-        print(suscriptor.obtener_datos())
+        suscriptor.iniciar_trayectoria(SIN_TRAYECTORIA)
 
-        print(f'Muestras guardadas: {len(suscriptor.historial)}')
-        print('Primeras dos muestras con aceleración calculada:')
-        mostradas = 0
-
-        for muestra in suscriptor.historial:
-            if muestra['aceleracion'] is not None:
-                print(muestra)
-                mostradas += 1
-
-                if mostradas == 2:
-                    break
-
-        velocidad_maxima = max(
-            (abs(m['velocidad']) for m in suscriptor.historial),
-            default=0.0,
+        suscriptor.guardar_csv(RUTA_CSV)
+        control.get_logger().info(
+            f'{len(suscriptor.historial)} muestras guardadas en {RUTA_CSV.resolve()}'
         )
-        print(f'Máxima velocidad registrada: {velocidad_maxima} rad/s')
-
-        for trayectoria in ('joint', 'lineal', 'circular'):
-            cantidad = sum(
-                1 for muestra in suscriptor.historial
-                if muestra['trayectoria'] == trayectoria
-            )
-            print(f'Muestras de {trayectoria}: {cantidad}')
-
-        ruta_csv = '/home/laboratorio/ros_workspace/resultados/practica1.csv'
-        suscriptor.guardar_csv(ruta_csv)
-        print(f'Datos guardados en: {ruta_csv}')
-
     except KeyboardInterrupt:
         control.get_logger().info('Nodo ControlRobot detenido por el usuario.')
     finally:

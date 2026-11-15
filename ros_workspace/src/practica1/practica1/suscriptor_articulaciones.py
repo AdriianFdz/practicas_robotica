@@ -15,6 +15,10 @@ TAMANO_COLA = 10
 ARTICULACION_PINZA = 'finger_joint'
 UMBRAL_VELOCIDAD = 1e-3  # rad/s, por debajo se considera que la articulación está quieta
 NANOSEGUNDOS_POR_SEGUNDO = 1_000_000_000
+TRAYECTORIA_JOINT = 'joint'
+TRAYECTORIA_LINEAL = 'lineal'
+TRAYECTORIA_CIRCULAR = 'circular'
+SIN_TRAYECTORIA = 'sin_trayectoria'
 
 
 class SuscriptorArticulaciones(Node):
@@ -31,10 +35,9 @@ class SuscriptorArticulaciones(Node):
         super().__init__('suscriptor_articulaciones')
         self.create_subscription(JointState, TOPIC_JOINT_STATES, self._procesar_estado,
                                  TAMANO_COLA)
-        self.estados_actuales: dict[str, EstadoRobot] = {}
         self.historial: list[dict[str, float | str | None]] = []
         self.muestras_anteriores: dict[str, tuple[float, float]] = {}
-        self.trayectoria_actual: str = 'sin_trayectoria'
+        self.trayectoria_actual: str = SIN_TRAYECTORIA
         self.publicador_estado: Publisher = self.create_publisher(
             EstadoRobot, TOPIC_ESTADO_ARTICULACIONES, TAMANO_COLA
         )
@@ -69,7 +72,6 @@ class SuscriptorArticulaciones(Node):
             estado.nombre = nombre
             estado.posicion = mensaje.position[i]
             estado.velocidad = mensaje.velocity[i]
-            self.estados_actuales[nombre] = estado
             aceleracion: float | None = None
             velocidad_actual = estado.velocidad
 
@@ -103,18 +105,30 @@ class SuscriptorArticulaciones(Node):
                     'trayectoria': self.trayectoria_actual,
                 })
 
-    def guardar_csv(self, ruta: str) -> None:
+    def iniciar_trayectoria(self, nombre: str) -> None:
+        """
+        Indica qué trayectoria se está ejecutando para etiquetar las muestras.
+
+        Parameters
+        ----------
+        nombre : str
+            Nombre de la trayectoria (TRAYECTORIA_JOINT, TRAYECTORIA_LINEAL...).
+
+        """
+        self.trayectoria_actual = nombre
+        self.get_logger().info(f'Registrando trayectoria: {nombre}')
+
+    def guardar_csv(self, ruta: Path) -> None:
         """
         Guarda el historial en un CSV con una fila por articulación y muestra.
 
         Parameters
         ----------
-        ruta : str
+        ruta : Path
             Ruta del archivo CSV. Si la carpeta no existe, se crea.
 
         """
-        archivo = Path(ruta)
-        archivo.parent.mkdir(parents=True, exist_ok=True)
+        ruta.parent.mkdir(parents=True, exist_ok=True)
 
         campos = [
             'trayectoria',
@@ -127,18 +141,10 @@ class SuscriptorArticulaciones(Node):
 
         muestras = self.historial.copy()
 
-        with archivo.open('w', newline='', encoding='utf-8') as fichero:
+        with ruta.open('w', newline='', encoding='utf-8') as fichero:
             escritor = csv.DictWriter(fichero, fieldnames=campos)
             escritor.writeheader()
             escritor.writerows(muestras)
-
-    def obtener_datos(self) -> dict[str, EstadoRobot]:
-        """Obtiene los datos de las articulaciones del robot.
-
-        Returns:
-            dict[str, EstadoRobot]: Diccionario con los datos de las articulaciones del robot.
-        """
-        return self.estados_actuales
 
 
 def main() -> None:
