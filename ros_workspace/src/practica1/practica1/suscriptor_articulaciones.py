@@ -5,6 +5,7 @@ from pathlib import Path
 
 import rclpy
 from rclpy.node import Node
+from rclpy.publisher import Publisher
 from sensor_msgs.msg import JointState
 from ur3e_interfaces.msg import EstadoRobot
 
@@ -17,39 +18,47 @@ NANOSEGUNDOS_POR_SEGUNDO = 1_000_000_000
 
 
 class SuscriptorArticulaciones(Node):
-    """Nodo que se suscribe a /joint_states y procesa el estado de las articulaciones.
+    """
+    Nodo que se suscribe a /joint_states y procesa el estado de las articulaciones.
 
     Calcula la aceleración de cada articulación, guarda las muestras mientras el
     robot se mueve y las publica con el mensaje personalizado EstadoRobot.
+
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Inicializa el nodo, la suscripción y el publicador."""
         super().__init__('suscriptor_articulaciones')
         self.create_subscription(JointState, TOPIC_JOINT_STATES, self._procesar_estado,
                                  TAMANO_COLA)
         self.estados_actuales: dict[str, EstadoRobot] = {}
-        self.historial: list[dict] = []
+        self.historial: list[dict[str, float | str | None]] = []
         self.muestras_anteriores: dict[str, tuple[float, float]] = {}
         self.trayectoria_actual: str = 'sin_trayectoria'
-        self.publicador_estado = self.create_publisher(EstadoRobot, TOPIC_ESTADO_ARTICULACIONES,
-                                                       TAMANO_COLA)
+        self.publicador_estado: Publisher = self.create_publisher(
+            EstadoRobot, TOPIC_ESTADO_ARTICULACIONES, TAMANO_COLA
+        )
 
     def _procesar_estado(self, mensaje: JointState) -> None:
-        """Guarda los datos recibidos de cada articulación.
-
-        Args:
-            mensaje (JointState): Mensaje recibido del topic /joint_states.
         """
+        Calcula la aceleración de cada articulación y guarda las muestras en movimiento.
+
+        Parameters
+        ----------
+        mensaje : JointState
+            Estado de todas las articulaciones del brazo en un instante.
+
+        """
+        # La pinza publica sus propios mensajes en /joint_states; solo interesan los del brazo
         if ARTICULACION_PINZA in mensaje.name:
             return
 
-        tiempo = (
+        tiempo: float = (
             mensaje.header.stamp.sec
             + mensaje.header.stamp.nanosec / NANOSEGUNDOS_POR_SEGUNDO
         )
 
-        en_movimiento = False
+        en_movimiento: bool = False
         for velocidad in mensaje.velocity:
             if abs(velocidad) > UMBRAL_VELOCIDAD:
                 en_movimiento = True
@@ -61,9 +70,10 @@ class SuscriptorArticulaciones(Node):
             estado.posicion = mensaje.position[i]
             estado.velocidad = mensaje.velocity[i]
             self.estados_actuales[nombre] = estado
-            aceleracion = None
+            aceleracion: float | None = None
             velocidad_actual = estado.velocidad
 
+            # Aceleración por diferencias finitas: cambio de velocidad entre dos muestras seguidas
             if nombre in self.muestras_anteriores:
                 tiempo_anterior, velocidad_anterior = (
                     self.muestras_anteriores[nombre]
@@ -76,6 +86,8 @@ class SuscriptorArticulaciones(Node):
                     ) / diferencia_tiempo
                     estado.aceleracion = aceleracion
 
+            # Se actualiza aunque el robot esté quieto para que al arrancar no se use
+            # una muestra antigua
             self.muestras_anteriores[nombre] = (
                 tiempo,
                 velocidad_actual,
@@ -92,7 +104,15 @@ class SuscriptorArticulaciones(Node):
                 })
 
     def guardar_csv(self, ruta: str) -> None:
-        """Guarda el historial en un CSV con una fila por muestra."""
+        """
+        Guarda el historial en un CSV con una fila por articulación y muestra.
+
+        Parameters
+        ----------
+        ruta : str
+            Ruta del archivo CSV. Si la carpeta no existe, se crea.
+
+        """
         archivo = Path(ruta)
         archivo.parent.mkdir(parents=True, exist_ok=True)
 

@@ -1,7 +1,7 @@
 from math import cos, pi, sin
 import threading
 import time
-from typing import List
+from typing import Any
 
 from geometry_msgs.msg import Pose
 from moveit_msgs.action import ExecuteTrajectory, MoveGroup
@@ -59,18 +59,21 @@ RADIO_CIRCULO = 0.02  # m
 class ControlRobot(Node):
     """Nodo que planifica y ejecuta trayectorias del robot con MoveIt."""
 
-    def __init__(self, suscriptor_articulaciones: SuscriptorArticulaciones):
-        """Inicializa el nodo de control y sus clientes de MoveIt.
+    def __init__(self, suscriptor_articulaciones: SuscriptorArticulaciones) -> None:
+        """
+        Inicializa el nodo de control y sus clientes de MoveIt.
 
-        Args:
-            suscriptor_articulaciones (SuscriptorArticulaciones): Instancia del
-            suscriptor de articulaciones.
+        Parameters
+        ----------
+        suscriptor_articulaciones : SuscriptorArticulaciones
+            Nodo que registra el estado de las articulaciones durante los movimientos.
+
         """
         super().__init__('control_robot')
         self.suscriptor_articulaciones = suscriptor_articulaciones
 
-        self.articulaciones = ARTICULACIONES.copy()
-        self.nombre_grupo = GRUPO_PLANIFICACION
+        self.articulaciones: list[str] = ARTICULACIONES.copy()
+        self.nombre_grupo: str = GRUPO_PLANIFICACION
 
         # Cliente de acción para mover el robot a una posición de articulaciones
         self.cliente_move_group = ActionClient(
@@ -100,15 +103,43 @@ class ControlRobot(Node):
         )
 
     @staticmethod
-    def _esperar(futuro: Future) -> object:
-        """Espera a que termine una operación asíncrona de ROS."""
+    def _esperar(futuro: Future) -> Any:
+        """
+        Espera a que termine una operación asíncrona de ROS.
+
+        Parameters
+        ----------
+        futuro : Future
+            Operación devuelta por un cliente de acción o de servicio.
+
+        Returns
+        -------
+        Any
+            Resultado de la operación una vez completada.
+
+        """
         while not futuro.done():
             time.sleep(PERIODO_COMPROBACION)
         return futuro.result()
 
-    def mover_articulaciones(self, posiciones_objetivo: List[float],
+    def mover_articulaciones(self, posiciones_objetivo: list[float],
                              esperar_resultado: bool = True) -> bool:
-        """Mueve el robot a las articulaciones especificadas."""
+        """
+        Mueve el robot a una posición articular (movimiento joint).
+
+        Parameters
+        ----------
+        posiciones_objetivo : list[float]
+            Posición de cada articulación, en radianes y en el orden de ARTICULACIONES.
+        esperar_resultado : bool
+            Si es True, no devuelve hasta que termina el movimiento.
+
+        Returns
+        -------
+        bool
+            True si el movimiento se acepta y, si se espera, termina con éxito.
+
+        """
         restricciones = Constraints()
         for nombre, valor in zip(self.articulaciones, posiciones_objetivo):
             restricciones.joint_constraints.append(JointConstraint(
@@ -121,7 +152,22 @@ class ControlRobot(Node):
         return self._ir_a(restricciones, esperar_resultado)
 
     def _ir_a(self, restricciones: Constraints, esperar_resultado: bool) -> bool:
-        """Mueve el robot a las restricciones especificadas."""
+        """
+        Planifica y ejecuta un movimiento hasta cumplir unas restricciones.
+
+        Parameters
+        ----------
+        restricciones : Constraints
+            Restricciones que debe cumplir el robot al final del movimiento.
+        esperar_resultado : bool
+            Si es True, no devuelve hasta que termina el movimiento.
+
+        Returns
+        -------
+        bool
+            True si el movimiento se acepta y, si se espera, termina con éxito.
+
+        """
         objetivo = MoveGroup.Goal()
         objetivo.request.group_name = self.nombre_grupo
         objetivo.request.num_planning_attempts = INTENTOS_PLANIFICACION
@@ -143,7 +189,15 @@ class ControlRobot(Node):
         return resultado.error_code.val == MoveItErrorCodes.SUCCESS
 
     def _pose_actual(self) -> Pose:
-        """Devuelve la pose actual del extremo del robot en el marco world."""
+        """
+        Obtiene la pose actual del efector final.
+
+        Returns
+        -------
+        Pose
+            Posición y orientación de EFECTOR_FINAL respecto a MARCO_REFERENCIA.
+
+        """
         transformacion = self.tf_buffer.lookup_transform(
             MARCO_REFERENCIA,
             EFECTOR_FINAL,
@@ -164,15 +218,30 @@ class ControlRobot(Node):
 
         return pose
 
-    def _generar_circulo(self, radio: float) -> List[Pose]:
-        """Genera un círculo en el plano XY desde la pose actual."""
+    def _generar_circulo(self, radio: float) -> list[Pose]:
+        """
+        Genera los puntos de un círculo horizontal que empieza en la pose actual.
+
+        Parameters
+        ----------
+        radio : float
+            Radio del círculo, en metros.
+
+        Returns
+        -------
+        list[Pose]
+            Poses que recorren el círculo completo y terminan en la pose inicial.
+
+        """
         pose_inicial = self._pose_actual()
-        poses = []
+        poses: list[Pose] = []
 
         for i in range(1, PUNTOS_CIRCULO + 1):
             angulo = 2 * pi * i / PUNTOS_CIRCULO
 
             pose = Pose()
+            # Se resta 1 para que el círculo pase por la pose actual en lugar de
+            # estar centrado en ella
             pose.position.x = (
                 pose_inicial.position.x + radio * (cos(angulo) - 1)
             )
@@ -187,7 +256,20 @@ class ControlRobot(Node):
         return poses
 
     def mover_circular(self, radio: float) -> bool:
-        """Calcula y ejecuta una trayectoria circular."""
+        """
+        Calcula y ejecuta una trayectoria circular del efector final.
+
+        Parameters
+        ----------
+        radio : float
+            Radio del círculo, en metros.
+
+        Returns
+        -------
+        bool
+            True si la trayectoria se calcula completa y se ejecuta con éxito.
+
+        """
         solicitud = GetCartesianPath.Request()
         solicitud.header.frame_id = MARCO_REFERENCIA
         solicitud.start_state.is_diff = True
@@ -227,7 +309,20 @@ class ControlRobot(Node):
         return resultado.error_code.val == MoveItErrorCodes.SUCCESS
 
     def mover_lineal(self, desplazamiento_x: float) -> bool:
-        """Mueve linealmente el extremo del robot en el eje X."""
+        """
+        Mueve el efector final en línea recta a lo largo del eje X.
+
+        Parameters
+        ----------
+        desplazamiento_x : float
+            Distancia a recorrer en el eje X, en metros (puede ser negativa).
+
+        Returns
+        -------
+        bool
+            True si la trayectoria se calcula completa y se ejecuta con éxito.
+
+        """
         pose_inicial = self._pose_actual()
 
         pose_final = Pose()
