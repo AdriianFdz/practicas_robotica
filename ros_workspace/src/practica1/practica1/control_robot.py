@@ -22,9 +22,38 @@ from tf2_ros import Buffer, TransformListener
 
 from suscriptor_articulaciones import SuscriptorArticulaciones
 
-FACTOR_ESCALA = 0.1
+# Interfaces de MoveIt
+ACCION_MOVE_GROUP = 'move_action'
+SERVICIO_TRAYECTORIA_CARTESIANA = '/compute_cartesian_path'
+ACCION_EJECUTAR_TRAYECTORIA = '/execute_trajectory'
+
+# Configuración del robot
+GRUPO_PLANIFICACION = 'robot'
+MARCO_REFERENCIA = 'world'
+EFECTOR_FINAL = 'wrist_3_link'
 ARTICULACIONES = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
                   'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
+
+# Parámetros de planificación
+FACTOR_ESCALA = 0.1
+INTENTOS_PLANIFICACION = 10
+TIEMPO_MAXIMO_PLANIFICACION = 5.0  # s
+TOLERANCIA_ARTICULACION = 0.001  # rad
+PESO_RESTRICCION = 1.0
+PASO_MAXIMO_LINEAL = 0.01  # m
+PASO_MAXIMO_CIRCULAR = 0.005  # m, menor que el lineal para suavizar la curva
+FRACCION_MINIMA_TRAYECTORIA = 0.99
+PUNTOS_CIRCULO = 40
+
+# Tiempos de espera
+PERIODO_COMPROBACION = 0.01  # s
+TIEMPO_ESPERA_TF = 2.0  # s
+ESPERA_ULTIMAS_MUESTRAS = 1.0  # s
+
+# Trayectorias de la práctica
+POSICION_JOINT_OBJETIVO = [0.5, -pi / 2, -pi / 2, -pi / 2, pi / 2, 0.0]  # rad
+DESPLAZAMIENTO_LINEAL = 0.1  # m
+RADIO_CIRCULO = 0.02  # m
 
 
 class ControlRobot(Node):
@@ -41,26 +70,26 @@ class ControlRobot(Node):
         self.suscriptor_articulaciones = suscriptor_articulaciones
 
         self.articulaciones = ARTICULACIONES.copy()
-        self.nombre_grupo = 'robot'
+        self.nombre_grupo = GRUPO_PLANIFICACION
 
         # Cliente de acción para mover el robot a una posición de articulaciones
         self.cliente_move_group = ActionClient(
             self,
             MoveGroup,
-            'move_action',
+            ACCION_MOVE_GROUP,
         )
 
         # Cliente de servicio para calcular la trayectoria cartesiana
         self.cliente_calculo_trayectoria = self.create_client(
             GetCartesianPath,
-            '/compute_cartesian_path',
+            SERVICIO_TRAYECTORIA_CARTESIANA,
         )
 
         # Cliente de acción para ejecutar la trayectoria calculada
         self.cliente_ejecucion_trayectoria = ActionClient(
             self,
             ExecuteTrajectory,
-            '/execute_trajectory',
+            ACCION_EJECUTAR_TRAYECTORIA,
         )
 
         self.tf_buffer = Buffer()
@@ -74,7 +103,7 @@ class ControlRobot(Node):
     def _esperar(futuro: Future) -> object:
         """Espera a que termine una operación asíncrona de ROS."""
         while not futuro.done():
-            time.sleep(0.01)
+            time.sleep(PERIODO_COMPROBACION)
         return futuro.result()
 
     def mover_articulaciones(self, posiciones_objetivo: List[float],
@@ -83,16 +112,20 @@ class ControlRobot(Node):
         restricciones = Constraints()
         for nombre, valor in zip(self.articulaciones, posiciones_objetivo):
             restricciones.joint_constraints.append(JointConstraint(
-                joint_name=nombre, position=float(valor),
-                tolerance_above=0.001, tolerance_below=0.001, weight=1.0))
+                joint_name=nombre,
+                position=float(valor),
+                tolerance_above=TOLERANCIA_ARTICULACION,
+                tolerance_below=TOLERANCIA_ARTICULACION,
+                weight=PESO_RESTRICCION,
+            ))
         return self._ir_a(restricciones, esperar_resultado)
 
     def _ir_a(self, restricciones: Constraints, esperar_resultado: bool) -> bool:
         """Mueve el robot a las restricciones especificadas."""
         objetivo = MoveGroup.Goal()
         objetivo.request.group_name = self.nombre_grupo
-        objetivo.request.num_planning_attempts = 10
-        objetivo.request.allowed_planning_time = 5.0
+        objetivo.request.num_planning_attempts = INTENTOS_PLANIFICACION
+        objetivo.request.allowed_planning_time = TIEMPO_MAXIMO_PLANIFICACION
         objetivo.request.max_velocity_scaling_factor = FACTOR_ESCALA
         objetivo.request.max_acceleration_scaling_factor = FACTOR_ESCALA
         objetivo.request.goal_constraints.append(restricciones)
@@ -112,10 +145,10 @@ class ControlRobot(Node):
     def _pose_actual(self) -> Pose:
         """Devuelve la pose actual del extremo del robot en el marco world."""
         transformacion = self.tf_buffer.lookup_transform(
-            'world',
-            'wrist_3_link',
+            MARCO_REFERENCIA,
+            EFECTOR_FINAL,
             Time(),
-            timeout=Duration(seconds=2.0),
+            timeout=Duration(seconds=TIEMPO_ESPERA_TF),
         )
 
         pose = Pose()
@@ -131,14 +164,13 @@ class ControlRobot(Node):
 
         return pose
 
-    def _generar_circulo(self, radio: float = 0.02) -> List[Pose]:
+    def _generar_circulo(self, radio: float) -> List[Pose]:
         """Genera un círculo en el plano XY desde la pose actual."""
         pose_inicial = self._pose_actual()
-        numero_puntos = 40
         poses = []
 
-        for i in range(1, numero_puntos + 1):
-            angulo = 2 * pi * i / numero_puntos
+        for i in range(1, PUNTOS_CIRCULO + 1):
+            angulo = 2 * pi * i / PUNTOS_CIRCULO
 
             pose = Pose()
             pose.position.x = (
@@ -154,14 +186,14 @@ class ControlRobot(Node):
 
         return poses
 
-    def mover_circular(self, radio: float = 0.02) -> bool:
+    def mover_circular(self, radio: float) -> bool:
         """Calcula y ejecuta una trayectoria circular."""
         solicitud = GetCartesianPath.Request()
-        solicitud.header.frame_id = 'world'
+        solicitud.header.frame_id = MARCO_REFERENCIA
         solicitud.start_state.is_diff = True
         solicitud.group_name = self.nombre_grupo
-        solicitud.link_name = 'wrist_3_link'
-        solicitud.max_step = 0.005
+        solicitud.link_name = EFECTOR_FINAL
+        solicitud.max_step = PASO_MAXIMO_CIRCULAR
         solicitud.avoid_collisions = True
         solicitud.waypoints = self._generar_circulo(radio)
 
@@ -172,7 +204,7 @@ class ControlRobot(Node):
 
         if (
             respuesta.error_code.val != MoveItErrorCodes.SUCCESS
-            or respuesta.fraction < 0.999
+            or respuesta.fraction < FRACCION_MINIMA_TRAYECTORIA
         ):
             self.get_logger().error(
                 f'No se pudo completar el círculo: {respuesta.fraction:.1%}'
@@ -205,10 +237,11 @@ class ControlRobot(Node):
         pose_final.orientation = pose_inicial.orientation
 
         solicitud = GetCartesianPath.Request()
-        solicitud.header.frame_id = 'world'
+        solicitud.header.frame_id = MARCO_REFERENCIA
         solicitud.group_name = self.nombre_grupo
-        solicitud.link_name = 'wrist_3_link'
-        solicitud.max_step = 0.01
+        solicitud.link_name = EFECTOR_FINAL
+        solicitud.max_step = PASO_MAXIMO_LINEAL
+        # 0.0 desactiva la comprobación de saltos bruscos entre articulaciones
         solicitud.jump_threshold = 0.0
         solicitud.avoid_collisions = True
 
@@ -221,7 +254,7 @@ class ControlRobot(Node):
             self.get_logger().error('No se pudo calcular la trayectoria lineal.')
             return False
 
-        if respuesta.fraction < 0.99:
+        if respuesta.fraction < FRACCION_MINIMA_TRAYECTORIA:
             self.get_logger().error(
                 f'Trayectoria incompleta: {respuesta.fraction:.1%}'
             )
@@ -273,32 +306,25 @@ def main() -> None:
         suscriptor.trayectoria_actual = 'joint'
 
         # Movimiento Joint
-        resultado_joint = control.mover_articulaciones([
-            0.5,
-            -pi / 2,
-            -pi / 2,
-            -pi / 2,
-            pi / 2,
-            0.0
-        ])
+        resultado_joint = control.mover_articulaciones(POSICION_JOINT_OBJETIVO)
         print(f'Resultado del movimiento a articulaciones: {resultado_joint}')
 
         suscriptor.trayectoria_actual = 'lineal'
 
         # Movimiento lineal
-        resultado_lineal = control.mover_lineal(0.1)
+        resultado_lineal = control.mover_lineal(DESPLAZAMIENTO_LINEAL)
 
         print(f'Resultado del movimiento lineal: {resultado_lineal}')
 
         suscriptor.trayectoria_actual = 'circular'
 
-        # Movimiento circular de 2 cm de radio
-        resultado_circular = control.mover_circular(0.02)
+        # Movimiento circular
+        resultado_circular = control.mover_circular(RADIO_CIRCULO)
         print(f'Resultado del movimiento circular: {resultado_circular}')
 
         suscriptor.trayectoria_actual = 'sin_trayectoria'
 
-        time.sleep(1)
+        time.sleep(ESPERA_ULTIMAS_MUESTRAS)
         print(suscriptor.obtener_datos())
 
         print(f'Muestras guardadas: {len(suscriptor.historial)}')

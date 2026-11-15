@@ -8,6 +8,13 @@ from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from ur3e_interfaces.msg import EstadoRobot
 
+TOPIC_JOINT_STATES = '/joint_states'
+TOPIC_ESTADO_ARTICULACIONES = '/estado_articulaciones'
+TAMANO_COLA = 10
+ARTICULACION_PINZA = 'finger_joint'
+UMBRAL_VELOCIDAD = 1e-3  # rad/s, por debajo se considera que la articulación está quieta
+NANOSEGUNDOS_POR_SEGUNDO = 1_000_000_000
+
 
 class SuscriptorArticulaciones(Node):
     """Nodo que se suscribe a /joint_states y procesa el estado de las articulaciones.
@@ -19,13 +26,14 @@ class SuscriptorArticulaciones(Node):
     def __init__(self):
         """Inicializa el nodo, la suscripción y el publicador."""
         super().__init__('suscriptor_articulaciones')
-        self.create_subscription(JointState, '/joint_states', self._procesar_estado, 10)
+        self.create_subscription(JointState, TOPIC_JOINT_STATES, self._procesar_estado,
+                                 TAMANO_COLA)
         self.estados_actuales: dict[str, EstadoRobot] = {}
         self.historial: list[dict] = []
         self.muestras_anteriores: dict[str, tuple[float, float]] = {}
         self.trayectoria_actual: str = 'sin_trayectoria'
-        self.publicador_estado = self.create_publisher(EstadoRobot, '/estado_articulaciones', 10)
-        self.umbral_velocidad: float = 1e-3
+        self.publicador_estado = self.create_publisher(EstadoRobot, TOPIC_ESTADO_ARTICULACIONES,
+                                                       TAMANO_COLA)
 
     def _procesar_estado(self, mensaje: JointState) -> None:
         """Guarda los datos recibidos de cada articulación.
@@ -33,17 +41,17 @@ class SuscriptorArticulaciones(Node):
         Args:
             mensaje (JointState): Mensaje recibido del topic /joint_states.
         """
-        if 'finger_joint' in mensaje.name:
+        if ARTICULACION_PINZA in mensaje.name:
             return
 
         tiempo = (
             mensaje.header.stamp.sec
-            + mensaje.header.stamp.nanosec / 1_000_000_000
+            + mensaje.header.stamp.nanosec / NANOSEGUNDOS_POR_SEGUNDO
         )
 
         en_movimiento = False
         for velocidad in mensaje.velocity:
-            if abs(velocidad) > self.umbral_velocidad:
+            if abs(velocidad) > UMBRAL_VELOCIDAD:
                 en_movimiento = True
 
         for i, nombre in enumerate(mensaje.name):
