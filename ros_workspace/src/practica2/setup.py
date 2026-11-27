@@ -19,8 +19,9 @@ setup(
     zip_safe=True,
     maintainer='laboratorio',
     maintainer_email='adriianfdzm@gmail.com',
-    description='TODO: Package description',
-    license='TODO: License declaration',
+    description=('Ingesta, calibración y corrección de imágenes de una cámara USB '
+                 'con ROS 2 y OpenCV'),
+    license='Apache-2.0',
     extras_require={
         'test': [
             'pytest',
