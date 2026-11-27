@@ -1,0 +1,26 @@
+image_width: 640
+image_height: 480
+camera_name: usb_cam
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [631.69249,   0.     , 354.08496,
+           0.     , 635.95923, 225.86055,
+           0.     ,   0.     ,   1.     ]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.464882, 0.212111, -0.002440, -0.003892, 0.000000]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1., 0., 0.,
+         0., 1., 0.,
+         0., 0., 1.]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [543.99994,   0.     , 361.42807,   0.     ,
+           0.     , 588.01099, 222.19192,   0.     ,
+           0.     ,   0.     ,   1.     ,   0.     ]
