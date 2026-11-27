@@ -11,6 +11,10 @@
   <depend>ur3e_interfaces</depend>
   <depend>sensor_msgs</depend>
   <depend>cv_bridge</depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
   <exec_depend>usb_cam</exec_depend>
   <exec_depend>rqt_image_view</exec_depend>
   <exec_depend>launch_ros</exec_depend>
