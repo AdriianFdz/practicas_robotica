@@ -11,6 +11,7 @@ import cv2
 from cv_bridge import CvBridge
 import numpy as np
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from sensor_msgs.msg import Image
 import yaml
@@ -111,7 +112,9 @@ def main() -> None:
     nodo = CorrectorCamara()
     try:
         rclpy.spin(nodo)
-    except KeyboardInterrupt:
+    # Con Ctrl+C, rclpy puede cerrar el contexto antes de que llegue el
+    # KeyboardInterrupt y lanzar ExternalShutdownException en su lugar.
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     nodo.destroy_node()
     rclpy.try_shutdown()
