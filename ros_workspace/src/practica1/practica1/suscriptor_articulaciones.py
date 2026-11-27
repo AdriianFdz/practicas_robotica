@@ -66,14 +66,13 @@ class SuscriptorArticulaciones(Node):
             if abs(velocidad) > UMBRAL_VELOCIDAD:
                 en_movimiento = True
 
+        estado = EstadoRobot()
+        estado.header = mensaje.header
+
         for i, nombre in enumerate(mensaje.name):
-            estado = EstadoRobot()
-            estado.header = mensaje.header
-            estado.nombre = nombre
-            estado.posicion = mensaje.position[i]
-            estado.velocidad = mensaje.velocity[i]
+            posicion = mensaje.position[i]
             aceleracion: float | None = None
-            velocidad_actual = estado.velocidad
+            velocidad_actual = mensaje.velocity[i]
 
             # Aceleración por diferencias finitas: cambio de velocidad entre dos muestras seguidas
             if nombre in self.muestras_anteriores:
@@ -86,7 +85,6 @@ class SuscriptorArticulaciones(Node):
                     aceleracion = (
                         velocidad_actual - velocidad_anterior
                     ) / diferencia_tiempo
-                    estado.aceleracion = aceleracion
 
             # Se actualiza aunque el robot esté quieto para que al arrancar no se use
             # una muestra antigua
@@ -94,16 +92,22 @@ class SuscriptorArticulaciones(Node):
                 tiempo,
                 velocidad_actual,
             )
+            estado.nombres.append(nombre)
+            estado.posiciones.append(posicion)
+            estado.velocidades.append(velocidad_actual)
+            estado.aceleraciones.append(aceleracion if aceleracion is not None else 0.0)
             if en_movimiento:
-                self.publicador_estado.publish(estado)
                 self.historial.append({
                     'tiempo': tiempo,
                     'articulacion': nombre,
-                    'posicion': estado.posicion,
-                    'velocidad': estado.velocidad,
+                    'posicion': posicion,
+                    'velocidad': velocidad_actual,
                     'aceleracion': aceleracion,
                     'trayectoria': self.trayectoria_actual,
                 })
+
+        if en_movimiento:
+            self.publicador_estado.publish(estado)
 
     def iniciar_trayectoria(self, nombre: str) -> None:
         """
