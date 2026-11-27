@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+"""Nodo que registra posición, velocidad y aceleración de las articulaciones del UR3e."""
 
 import csv
 from pathlib import Path

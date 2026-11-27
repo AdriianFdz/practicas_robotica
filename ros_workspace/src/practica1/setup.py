@@ -15,8 +15,9 @@ setup(
     zip_safe=True,
     maintainer='laboratorio',
     maintainer_email='adriianfdzm@gmail.com',
-    description='TODO: Package description',
-    license='TODO: License declaration',
+    description='Extracción de la posición, velocidad y aceleración de las articulaciones '
+                'del UR3e durante trayectorias joint, lineal y circular.',
+    license='Apache-2.0',
     extras_require={
         'test': [
             'pytest',
@@ -24,6 +25,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'control_robot = practica1.control_robot:main',
+            'suscriptor_articulaciones = practica1.suscriptor_articulaciones:main',
         ],
     },
 )

@@ -3,11 +3,15 @@
 <package format="3">
   <name>practica1</name>
   <version>0.0.0</version>
-  <description>TODO: Package description</description>
+  <description>Extracción de la posición, velocidad y aceleración de las articulaciones del UR3e durante trayectorias joint, lineal y circular.</description>
   <maintainer email="adriianfdzm@gmail.com">laboratorio</maintainer>
-  <license>TODO: License declaration</license>
+  <license>Apache-2.0</license>
 
   <depend>rclpy</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>moveit_msgs</depend>
+  <depend>tf2_ros</depend>
   <depend>ur3e_interfaces</depend>
 
   <test_depend>ament_copyright</test_depend>

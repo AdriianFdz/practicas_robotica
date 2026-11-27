@@ -1,3 +1,5 @@
+"""Nodo que ejecuta trayectorias joint, lineal y circular del UR3e y guarda sus datos."""
+
 from math import cos, pi, sin
 from pathlib import Path
 import threading
@@ -12,6 +14,13 @@ from moveit_msgs.msg import (
     MoveItErrorCodes,
 )
 from moveit_msgs.srv import GetCartesianPath
+from practica1.suscriptor_articulaciones import (
+    SIN_TRAYECTORIA,
+    SuscriptorArticulaciones,
+    TRAYECTORIA_CIRCULAR,
+    TRAYECTORIA_JOINT,
+    TRAYECTORIA_LINEAL,
+)
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.duration import Duration
@@ -20,14 +29,6 @@ from rclpy.node import Node
 from rclpy.task import Future
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformListener
-
-from suscriptor_articulaciones import (
-    SIN_TRAYECTORIA,
-    SuscriptorArticulaciones,
-    TRAYECTORIA_CIRCULAR,
-    TRAYECTORIA_JOINT,
-    TRAYECTORIA_LINEAL,
-)
 
 # Interfaces de MoveIt
 ACCION_MOVE_GROUP = 'move_action'
@@ -63,7 +64,7 @@ DESPLAZAMIENTO_LINEAL = 0.1  # m
 RADIO_CIRCULO = 0.02  # m
 
 # Resultados
-RUTA_CSV = Path('resultados') / 'practica1.csv'  # relativa a la carpeta de ejecución
+RUTA_CSV = Path.home() / 'ros_workspace' / 'resultados' / 'practica1.csv'
 
 
 class ControlRobot(Node):
@@ -285,6 +286,8 @@ class ControlRobot(Node):
         solicitud.jump_threshold = 0.0
         solicitud.avoid_collisions = True
         solicitud.waypoints = poses
+        solicitud.max_velocity_scaling_factor = FACTOR_ESCALA
+        solicitud.max_acceleration_scaling_factor = FACTOR_ESCALA
 
         self.cliente_calculo_trayectoria.wait_for_service()
         respuesta = self._esperar(
